@@ -24,6 +24,7 @@ import { join } from 'path'
 const STATE_DIR = process.env.WECHAT_STATE_DIR ?? join(homedir(), '.claude', 'channels', 'wechat')
 const ACCOUNT_FILE = join(STATE_DIR, 'account.json')
 const SYNC_BUF_FILE = join(STATE_DIR, 'sync-buf.txt')
+const TOKEN_CACHE_FILE = join(STATE_DIR, 'token-cache.json')
 
 const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com'
 const DEFAULT_BOT_TYPE = '3'
@@ -339,7 +340,27 @@ async function doQRLogin(baseUrl: string): Promise<AccountData> {
 // ── Context Token Store ─────────────────────────────────────────────────────
 
 // context_token is per-message from getUpdates, must be echoed in every reply
+// Persisted to disk so tokens survive MCP server restarts
 const contextTokenStore = new Map<string, string>()
+
+function loadTokenCache(): void {
+  try {
+    const data = JSON.parse(readFileSync(TOKEN_CACHE_FILE, 'utf8'))
+    for (const [k, v] of Object.entries(data)) {
+      if (typeof v === 'string') contextTokenStore.set(k, v)
+    }
+  } catch { /* no cache yet */ }
+}
+
+function saveTokenCache(): void {
+  mkdirSync(STATE_DIR, { recursive: true })
+  const obj: Record<string, string> = {}
+  for (const [k, v] of contextTokenStore) obj[k] = v
+  writeFileSync(TOKEN_CACHE_FILE, JSON.stringify(obj, null, 2))
+}
+
+// Load cached tokens on startup
+loadTokenCache()
 
 // ── Typing Ticket Cache ─────────────────────────────────────────────────────
 
@@ -647,9 +668,10 @@ while (!shuttingDown) {
       const body = text || media?.info || ''
       if (!body) continue
 
-      // Cache context token
+      // Cache context token (persisted to disk)
       if (msg.context_token) {
         contextTokenStore.set(senderId, msg.context_token)
+        saveTokenCache()
       }
 
       // Send typing indicator
